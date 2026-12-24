@@ -73,7 +73,7 @@ function startsGroup(index: number) {
     <div class="flex items-center justify-between gap-2 px-5 pt-4 pb-3">
       <div>
         <h2 class="text-base font-semibold">In-call messages</h2>
-        <p class="text-xs text-muted-foreground">Peer-to-peer over a WebRTC data channel</p>
+        <p class="text-xs text-muted-foreground">Seen only by the people in this call</p>
       </div>
       <Button v-if="props.closable" variant="ghost" size="icon" aria-label="Close chat" @click="emit('close')">
         <X />

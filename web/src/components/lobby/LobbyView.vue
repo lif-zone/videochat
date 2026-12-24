@@ -86,11 +86,10 @@ const rise = (delay: number) => ({
           v-bind="rise(0.06)"
           class="mt-8 text-4xl font-semibold tracking-tight text-balance short:mt-4 short:text-3xl sm:text-5xl lg:text-6xl"
         >
-          WebRTC
-          <span class="bg-gradient-to-r from-indigo-500 via-violet-500 to-sky-500 bg-clip-text text-transparent">Demo</span>
+          Video<span class="bg-gradient-to-r from-indigo-500 via-violet-500 to-sky-500 bg-clip-text text-transparent">Chat</span>
         </motion.h1>
         <motion.p v-bind="rise(0.12)" class="mt-4 max-w-md text-lg text-muted-foreground text-pretty short:mt-2 short:text-base">
-          Peer-to-peer video calls, chat and screen sharing, right in your browser.
+          Video calls, chat and screen sharing, right in your browser.
         </motion.p>
         <motion.ul v-bind="rise(0.18)" class="mt-8 hidden flex-wrap gap-2 lg:flex">
           <li

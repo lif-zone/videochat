@@ -11,13 +11,19 @@ const mediapipe = JSON.parse(
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  // Relative addresses in the build, so dist/ works from any address: LIF serves it as it is.
+  base: "./",
   plugins: [vue(), tailwindcss()],
   define: {
     __MEDIAPIPE_VERSION__: JSON.stringify(mediapipe.version),
   },
+  // lif-kernel finds some of its functions by name, so the build must not shorten names.
+  esbuild: { keepNames: true },
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),
+      // lif-kernel is written for the browser: its own events in place of the one of node.
+      events: "lif-kernel/events",
     },
   },
   server: {

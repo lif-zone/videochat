@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 
-/** 1:1 goes peer-to-peer through the signaling server; group goes through the SFU server. */
+/** Both go peer to peer through a lifnet room; group is a mesh, everyone calls everyone. */
 export type CallMode = 'p2p' | 'group'
 
 /** Not saved: every visit starts in the default 1:1 mode. */

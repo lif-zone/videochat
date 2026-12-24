@@ -1,71 +1,19 @@
 import { computed, readonly, ref, shallowRef } from 'vue'
-import { fromBase64, generateKeyMaterial, toBase64 } from '@/e2ee'
-import { createFrameCrypto } from './frameCrypto'
-import { createLocalMedia, preferVp8 } from './media'
-import { loadSfuUrl, normalizeSfuUrl, probeServer, saveSfuUrl, webSocketUrl } from './serverUrl'
-import { DEFAULT_REMOTE_MEDIA, type CallEvent, type ChatMessage, type MediaState, type Phase, type ServerStatus } from './types'
+import { createLocalMedia } from './media'
+import { createPeer, type Peer } from './peer'
+import { createRoom, type Room, type RoomPeer } from './room'
+import { type CallEvent, type ChatMessage, type MediaState, type Phase } from './types'
 
-// Group call through the SFU in sfu-server/ (protocol in ARCHITECTURE.md).
-// Two connections to the SFU: we offer once on the publish PC and never renegotiate it; the SFU
-// offers (and re-offers) the subscribe PC, whose streams have msid = the sender's participantId.
+// Group call with no server, as a mesh: the pages meet in a lifnet room (room.ts) and every page
+// calls every other one (peer.ts), so each sends its media once per participant.
 
-const ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }]
+const TOPIC = 'videochat/group/'
 const CLIENT_NAME = 'Web'
 const SPEAKER_POLL_MS = 300
 /** audioLevel (0..1) above which someone counts as speaking */
 const SPEAKER_THRESHOLD = 0.03
 /** The highlight stays this long after the speaker goes quiet, so it does not flicker between words. */
 const SPEAKER_HOLD_MS = 1200
-
-type PcName = 'publish' | 'subscribe'
-
-interface CandidateStats { candidateType?: string; address?: string; port?: number; networkType?: string }
-
-/**
- * Logged when a connection drops: which network paths it tried and which one carried it, the
- * first thing to check when media fails. Silent while everything works.
- */
-async function logIcePairs(name: PcName, state: RTCPeerConnectionState, stats: Promise<RTCStatsReport>) {
-  // A failed connection is closed right after, and a closed one often reports no pairs.
-  const report = await stats.catch(() => null)
-  if (!report) return
-  const describe = (id: string) => {
-    const c = report.get(id) as CandidateStats | undefined
-    return c ? `${c.candidateType} ${c.address ?? '?'}:${c.port}${c.networkType ? ` (${c.networkType})` : ''}` : '?'
-  }
-  const pairs: Record<string, unknown>[] = []
-  report.forEach(s => {
-    if (s.type !== 'candidate-pair') return
-    const pair = s as RTCIceCandidatePairStats
-    pairs.push({
-      state: pair.state,
-      nominated: pair.nominated,
-      local: describe(pair.localCandidateId),
-      remote: describe(pair.remoteCandidateId),
-      requestsSent: pair.requestsSent,
-      responsesReceived: pair.responsesReceived,
-      requestsReceived: pair.requestsReceived,
-      bytesSent: pair.bytesSent,
-      bytesReceived: pair.bytesReceived,
-    })
-  })
-  if (!pairs.length) return
-  console.warn(`[group call] ${name}: ${state}, ICE candidate pairs:`)
-  console.table(pairs)
-}
-
-interface ParticipantInfo { id: string; name: string; state: MediaState }
-
-type ServerMessage =
-  | { type: 'joined'; participantId: string; participants: ParticipantInfo[]; e2ee: boolean; e2eeKey?: string }
-  | { type: 'answer'; pc: PcName; sdp: string }
-  | { type: 'offer'; pc: PcName; sdp: string }
-  | { type: 'candidate'; pc: PcName; candidate: RTCIceCandidateInit }
-  | { type: 'participant joined'; participant: ParticipantInfo }
-  | { type: 'participant left'; participantId: string }
-  | { type: 'media state'; participantId: string; state: Partial<MediaState> }
-  | { type: 'chat'; participantId: string; name: string; text: string }
-  | { type: 'error'; message: string; fatal: boolean }
 
 export interface Participant {
   id: string
@@ -77,9 +25,6 @@ export interface Participant {
   stream: MediaStream | null
   hasVideo: boolean
 }
-
-interface RemoteTrack { track: MediaStreamTrack; receiver: RTCRtpReceiver }
-interface RemoteTracks { audio?: RemoteTrack; video?: RemoteTrack; stream: MediaStream | null }
 
 export function participantLabel(id: string, name: string) {
   return `${name || 'Guest'} · ${id.slice(0, 4)}`
@@ -93,8 +38,6 @@ function createGroupCall() {
   const inRoom = ref(false)
   const joined = ref(false)
   const participantId = ref('')
-  const serverUrl = ref(loadSfuUrl())
-  const serverStatus = ref<ServerStatus>('connecting')
   const messages = ref<ChatMessage[]>([])
 
   /** Local only and for everyone at once, like the 1:1 options. */
@@ -105,7 +48,7 @@ function createGroupCall() {
   const participants = shallowRef<Participant[]>([])
   const audioLevels = shallowRef<Record<string, number>>({})
   const activeSpeakerId = ref<string | null>(null)
-  /** How the others see this device; empty until the server assigns the id. */
+  /** How the others see this device; empty outside a call. */
   const selfLabel = computed(() => (participantId.value ? participantLabel(participantId.value, CLIENT_NAME) : ''))
 
   const phase = computed<Phase>(() => {
@@ -125,27 +68,17 @@ function createGroupCall() {
 
   // ---- Internals ------------------------------------------------------------------------------
 
-  let socket: WebSocket | null = null
+  let room: Room | null = null
   /** Bumped by leave(); async work started for an earlier call checks it before touching state. */
   let session = 0
-  let publishPc: RTCPeerConnection | null = null
-  let subscribePc: RTCPeerConnection | null = null
-  let videoTransceiver: RTCRtpTransceiver | null = null
-  let audioTransceiver: RTCRtpTransceiver | null = null
-  let pendingCandidates: Record<PcName, RTCIceCandidateInit[]> = { publish: [], subscribe: [] }
-  /** Subscribe offers are answered one at a time. */
-  let subscribeQueue: Promise<void> = Promise.resolve()
+  /** Everyone else, in join order, by room id. */
+  const peers = new Map<string, Peer>()
   let nextMessageId = 1
 
-  /** Who is in the room (from signaling) and what we receive from them (from ontrack). Either can come first. */
-  const infos = new Map<string, ParticipantInfo>()
-  const remoteTracks = new Map<string, RemoteTracks>()
-
-  const frameCrypto = createFrameCrypto()
   const media = createLocalMedia({
     inCall: () => inRoom.value,
-    videoSender: () => videoTransceiver?.sender,
-    audioSender: () => audioTransceiver?.sender,
+    videoSenders: () => [...peers.values()].map(peer => peer.videoSender()).filter(s => !!s),
+    audioSenders: () => [...peers.values()].map(peer => peer.audioSender()).filter(s => !!s),
     sendMediaState,
     emit,
   })
@@ -154,324 +87,67 @@ function createGroupCall() {
   let speakerTimer: ReturnType<typeof setInterval> | null = null
   let speakerSince = 0
 
-  // ---- Signaling ------------------------------------------------------------------------------
-
-  function send(message: object) {
-    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message))
-  }
+  // ---- Room and peers -------------------------------------------------------------------------
 
   function sendMediaState() {
-    if (joined.value) send({ type: 'media state', state: media.mediaState() })
+    if (joined.value) peers.forEach(peer => peer.sendMediaState())
   }
 
-  function connect(keyMaterial: string | undefined) {
-    const ws = new WebSocket(webSocketUrl(serverUrl.value))
-    socket = ws
-
-    ws.onopen = () => {
-      if (ws !== socket) return
-      send({ type: 'join', roomId: roomId.value, name: CLIENT_NAME, e2ee: e2ee.value, ...(keyMaterial && { e2eeKey: keyMaterial }) })
-    }
-
-    ws.onmessage = event => {
-      if (ws !== socket) return
-      let message: ServerMessage
-      try {
-        message = JSON.parse(String(event.data))
-      } catch {
-        return
-      }
-      handleMessage(message)
-    }
-
-    // No session resume: a closed socket means the server has already dropped us from the room.
-    ws.onclose = () => {
-      if (ws !== socket) return
-      const wasJoined = joined.value
-      leave()
-      emit({
-        type: 'error',
-        message: wasJoined ? 'Lost the connection to the group call server.' : "Can't reach the group call server.",
-      })
-    }
-  }
-
-  function handleMessage(message: ServerMessage) {
-    switch (message.type) {
-      case 'joined':
-        onJoined(message)
-        break
-      case 'answer':
-        if (message.pc === 'publish') applyPublishAnswer(message.sdp)
-        break
-      case 'offer':
-        if (message.pc === 'subscribe') {
-          const sdp = message.sdp
-          subscribeQueue = subscribeQueue.then(() => answerSubscribeOffer(sdp))
-        }
-        break
-      case 'candidate':
-        addRemoteCandidate(message.pc, message.candidate)
-        break
-      case 'participant joined':
-        if (message.participant.id === participantId.value) break
-        infos.set(message.participant.id, normalizeInfo(message.participant))
-        publishParticipants()
-        emit({ type: 'peer-joined', name: participantLabel(message.participant.id, message.participant.name) })
-        break
-      case 'participant left': {
-        const info = infos.get(message.participantId)
-        infos.delete(message.participantId)
-        remoteTracks.delete(message.participantId)
-        publishParticipants()
-        if (info) emit({ type: 'peer-left', name: participantLabel(info.id, info.name) })
-        break
-      }
-      case 'media state': {
-        const info = infos.get(message.participantId)
-        if (!info) break
-        infos.set(info.id, { ...info, state: normalizeState(message.state) })
-        publishParticipants()
-        break
-      }
-      case 'chat':
-        messages.value.push({
-          id: nextMessageId++,
-          text: message.text,
-          timestamp: Date.now(),
-          isLocal: false,
-          name: participantLabel(message.participantId, message.name),
-        })
-        break
-      case 'error':
-        if (message.fatal) {
-          // The server closes the socket next; this message explains it better than the close would.
-          leave()
-          emit({ type: 'error', message: message.message })
-        } else {
-          emit({ type: 'info', message: message.message })
-        }
-        break
-    }
-  }
-
-  function normalizeState(state: Partial<MediaState> | undefined): MediaState {
-    return {
-      audio: state?.audio ?? DEFAULT_REMOTE_MEDIA.audio,
-      video: state?.video ?? DEFAULT_REMOTE_MEDIA.video,
-      screen: state?.screen ?? DEFAULT_REMOTE_MEDIA.screen,
-    }
-  }
-
-  function normalizeInfo(info: ParticipantInfo): ParticipantInfo {
-    return { id: info.id, name: info.name, state: normalizeState(info.state) }
-  }
-
-  async function onJoined(message: Extract<ServerMessage, { type: 'joined' }>) {
-    const current = session
-    participantId.value = message.participantId
-    message.participants?.forEach(info => infos.set(info.id, normalizeInfo(info)))
-    joined.value = true
+  function onPeer(roomPeer: RoomPeer) {
+    const { id } = roomPeer
+    const name = participantLabel(id, CLIENT_NAME)
+    const isCurrent = () => peers.get(id) === peer
+    const peer: Peer = createPeer({
+      media,
+      mediaReady: () => mediaReady,
+      e2ee: e2ee.value,
+      offering: room!.id < id,
+      send: roomPeer.send,
+      remoteEnabled: kind => (kind === 'audio' ? !remoteAudioMuted.value : !remoteVideoHidden.value),
+      onChange: () => isCurrent() && publishParticipants(),
+      // Listed since it entered the room; a dropped connection is made again by the peer itself.
+      onConnected: () => {},
+      onLost: () => {},
+      onChat: text => messages.value.push({ id: nextMessageId++, text, timestamp: Date.now(), isLocal: false, name }),
+    })
+    peers.set(id, peer)
     publishParticipants()
-
-    if (e2ee.value) {
-      let key: ArrayBuffer
-      try {
-        key = fromBase64(message.e2eeKey ?? '')
-      } catch {
-        key = new ArrayBuffer(0)
-      }
-      if (!key.byteLength) {
-        leave()
-        emit({ type: 'error', message: 'The server did not send an encryption key for this room.' })
-        return
-      }
-      await frameCrypto.setKey(key)
-    }
-
-    await mediaReady
-    if (current !== session) return
-    sendMediaState()
-    startPublishing()
+    emit({ type: 'peer-joined', name })
   }
 
-  /** Server candidates are already in its SDP; this only covers servers that trickle. */
-  async function addRemoteCandidate(name: PcName, candidate: RTCIceCandidateInit) {
-    const pc = name === 'publish' ? publishPc : subscribePc
-    if (!pc || !pc.remoteDescription) {
-      pendingCandidates[name].push(candidate)
-      return
-    }
-    await pc.addIceCandidate(candidate).catch(error => console.warn('Ignored ICE candidate:', error))
-  }
-
-  async function addPendingCandidates(name: PcName, pc: RTCPeerConnection) {
-    const candidates = pendingCandidates[name]
-    pendingCandidates[name] = []
-    for (const candidate of candidates) {
-      await pc.addIceCandidate(candidate).catch(error => console.warn('Ignored ICE candidate:', error))
-    }
-  }
-
-  function createPeerConnection(name: PcName) {
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS })
-    const isCurrent = () => pc === (name === 'publish' ? publishPc : subscribePc)
-    pc.onicecandidate = event => {
-      // The end-of-candidates event has no candidate (or an empty one).
-      if (isCurrent() && event.candidate?.candidate) {
-        const { candidate, sdpMid, sdpMLineIndex } = event.candidate
-        send({ type: 'candidate', pc: name, candidate: { candidate, sdpMid, sdpMLineIndex } })
-      }
-    }
-    // Without TURN or ICE restarts a failed connection stays failed.
-    pc.onconnectionstatechange = () => {
-      if (!isCurrent()) return
-      const state = pc.connectionState
-      if (state === 'disconnected' || state === 'failed') logIcePairs(name, state, pc.getStats())
-      if (state !== 'failed') return
-      leave()
-      emit({ type: 'error', message: "Couldn't connect the media to the group call server." })
-    }
-    return pc
-  }
-
-  function updateCodecMap() {
-    if (!e2ee.value) return
-    frameCrypto.updateCodecMap(
-      publishPc?.localDescription?.sdp, publishPc?.remoteDescription?.sdp,
-      subscribePc?.localDescription?.sdp, subscribePc?.remoteDescription?.sdp,
-    )
-  }
-
-  // ---- Publish PC -----------------------------------------------------------------------------
-
-  async function startPublishing() {
-    const pc = createPeerConnection('publish')
-    publishPc = pc
-
-    // One sendonly audio and one sendonly video m-line, even with the mic or camera missing:
-    // every later source switch is a replaceTrack() on these senders.
-    const streams = [media.sendStream()]
-    const audio = pc.addTransceiver(media.micTrack() ?? 'audio', { direction: 'sendonly', streams })
-    const video = pc.addTransceiver(media.outgoingVideoTrack() ?? 'video', { direction: 'sendonly', streams })
-    videoTransceiver = video
-    audioTransceiver = audio
-    preferVp8([video])
-    if (e2ee.value) {
-      frameCrypto.attach(audio.sender, 'encrypt', 'audio')
-      frameCrypto.attach(video.sender, 'encrypt', 'video')
-    }
-
-    try {
-      const offer = await pc.createOffer()
-      if (pc !== publishPc) return
-      await pc.setLocalDescription(offer)
-      updateCodecMap()
-      send({ type: 'offer', pc: 'publish', sdp: offer.sdp })
-    } catch (error) {
-      if (pc === publishPc) console.error('Failed to publish:', error)
-    }
-  }
-
-  async function applyPublishAnswer(sdp: string) {
-    const pc = publishPc
-    if (!pc) return
-    try {
-      await pc.setRemoteDescription({ type: 'answer', sdp })
-      if (pc !== publishPc) return
-      await addPendingCandidates('publish', pc)
-      updateCodecMap()
-    } catch (error) {
-      if (pc === publishPc) console.error('Failed to apply the publish answer:', error)
-    }
-  }
-
-  // ---- Subscribe PC ---------------------------------------------------------------------------
-
-  async function answerSubscribeOffer(sdp: string) {
-    if (!inRoom.value) return
-    if (!subscribePc) subscribePc = createSubscribePc()
-    const pc = subscribePc
-    try {
-      await pc.setRemoteDescription({ type: 'offer', sdp })
-      if (pc !== subscribePc) return
-      await addPendingCandidates('subscribe', pc)
-      const answer = await pc.createAnswer()
-      if (pc !== subscribePc) return
-      await pc.setLocalDescription(answer)
-      updateCodecMap()
-      send({ type: 'answer', pc: 'subscribe', sdp: answer.sdp })
-    } catch (error) {
-      if (pc === subscribePc) console.error('Failed to answer the subscribe offer:', error)
-    }
-  }
-
-  function createSubscribePc() {
-    const pc = createPeerConnection('subscribe')
-    pc.ontrack = event => {
-      if (pc !== subscribePc) return
-      const kind = event.track.kind
-      const stream = event.streams[0]
-      if (!stream || (kind !== 'audio' && kind !== 'video')) return
-      if (e2ee.value) frameCrypto.attach(event.receiver, 'decrypt', kind)
-      event.track.enabled = kind === 'audio' ? !remoteAudioMuted.value : !remoteVideoHidden.value
-
-      const id = stream.id
-      // Inactive m-lines are recycled, so a receiver's track can move to another participant.
-      remoteTracks.forEach((tracks, otherId) => {
-        if (otherId !== id && tracks[kind]?.track === event.track) delete tracks[kind]
-      })
-      const tracks = remoteTracks.get(id) ?? { stream: null }
-      tracks[kind] = { track: event.track, receiver: event.receiver }
-      remoteTracks.set(id, tracks)
-      // The msid stream loses the track when the SFU stops forwarding it (participant gone or m-line recycled).
-      stream.onremovetrack = removed => {
-        const current = remoteTracks.get(id)
-        if (!current) return
-        if (current.audio?.track === removed.track) delete current.audio
-        if (current.video?.track === removed.track) delete current.video
-        publishParticipants()
-      }
-      publishParticipants()
-    }
-    return pc
+  function onPeerLeft({ id }: RoomPeer) {
+    const peer = peers.get(id)
+    if (!peer) return
+    peers.delete(id)
+    peer.close()
+    publishParticipants()
+    emit({ type: 'peer-left', name: participantLabel(id, CLIENT_NAME) })
   }
 
   /** Rebuilds the participant list; a participant's stream object only changes with its tracks. */
   function publishParticipants() {
     const list: Participant[] = []
-    remoteTracks.forEach(tracks => {
-      const wanted = [tracks.audio?.track, tracks.video?.track].filter((t): t is MediaStreamTrack => !!t)
-      const have = tracks.stream?.getTracks() ?? []
-      if (wanted.length !== have.length || wanted.some(t => !have.includes(t))) {
-        tracks.stream = wanted.length ? new MediaStream(wanted) : null
-      }
-    })
-    infos.forEach(info => {
-      const tracks = remoteTracks.get(info.id)
+    peers.forEach((peer, id) => {
       list.push({
-        ...info,
-        label: participantLabel(info.id, info.name),
-        stream: tracks?.stream ?? null,
-        hasVideo: !!tracks?.video,
+        id,
+        name: CLIENT_NAME,
+        label: participantLabel(id, CLIENT_NAME),
+        state: peer.state.remoteMedia,
+        stream: peer.state.stream,
+        hasVideo: !!peer.state.videoTrack,
       })
     })
     participants.value = list
-    if (activeSpeakerId.value && !infos.has(activeSpeakerId.value)) activeSpeakerId.value = null
+    if (activeSpeakerId.value && !peers.has(activeSpeakerId.value)) activeSpeakerId.value = null
   }
 
   // ---- Active speaker -------------------------------------------------------------------------
 
-  /** Per-receiver getStats(): every forwarded track has the id "audio", so stats alone can't tell them apart. */
   async function pollAudioLevels() {
     const current = session
     const levels: Record<string, number> = {}
-    await Promise.all([...remoteTracks].map(async ([id, tracks]) => {
-      if (!tracks.audio || !infos.has(id)) return
-      const stats = await tracks.audio.receiver.getStats().catch(() => null)
-      stats?.forEach(report => {
-        if (report.type === 'inbound-rtp' && report.kind === 'audio') levels[id] = report.audioLevel ?? 0
-      })
+    await Promise.all([...peers].map(async ([id, peer]) => {
+      if (peer.state.audioTrack) levels[id] = await peer.audioLevel()
     }))
     if (current !== session) return
     audioLevels.value = levels
@@ -479,7 +155,7 @@ function createGroupCall() {
     let loudest: string | null = null
     let max = SPEAKER_THRESHOLD
     for (const [id, level] of Object.entries(levels)) {
-      if (level > max && infos.get(id)?.state.audio !== false) {
+      if (level > max && peers.get(id)?.state.remoteMedia.audio !== false) {
         loudest = id
         max = level
       }
@@ -495,90 +171,65 @@ function createGroupCall() {
 
   // ---- Chat and remote media ------------------------------------------------------------------
 
+  /** To everyone, on the data channel of each call. */
   function sendMessage(text: string) {
     const trimmed = text.trim()
     if (!joined.value || !trimmed) return false
-    send({ type: 'chat', text: trimmed })
+    peers.forEach(peer => peer.sendChat(trimmed))
     messages.value.push({ id: nextMessageId++, text: trimmed, timestamp: Date.now(), isLocal: true })
     return true
   }
 
   function toggleRemoteAudio() {
     remoteAudioMuted.value = !remoteAudioMuted.value
-    remoteTracks.forEach(tracks => {
-      if (tracks.audio) tracks.audio.track.enabled = !remoteAudioMuted.value
-    })
+    peers.forEach(peer => peer.setRemoteEnabled('audio', !remoteAudioMuted.value))
   }
 
   function toggleRemoteVideo() {
     remoteVideoHidden.value = !remoteVideoHidden.value
-    remoteTracks.forEach(tracks => {
-      if (tracks.video) tracks.video.track.enabled = !remoteVideoHidden.value
-    })
-  }
-
-  // ---- Server address -------------------------------------------------------------------------
-
-  async function checkServer() {
-    const url = serverUrl.value
-    const ok = await probeServer(url, 'sfu-server')
-    if (url === serverUrl.value) serverStatus.value = ok ? 'connected' : 'unreachable'
-  }
-
-  /** Switches to another SFU server and remembers it; only possible outside a call. */
-  function setServerUrl(input: string) {
-    const url = normalizeSfuUrl(input)
-    if (!url || inRoom.value) return false
-    saveSfuUrl(url)
-    if (url !== serverUrl.value) {
-      serverUrl.value = url
-      serverStatus.value = 'connecting'
-    }
-    checkServer()
-    return true
+    peers.forEach(peer => peer.setRemoteEnabled('video', !remoteVideoHidden.value))
   }
 
   // ---- Room -----------------------------------------------------------------------------------
 
-  function join(room: string, withE2ee: boolean) {
-    if (inRoom.value || !room.trim()) return
-    roomId.value = room.trim()
+  function join(roomName: string, withE2ee: boolean) {
+    if (inRoom.value || !roomName.trim()) return
+    roomId.value = roomName.trim()
     e2ee.value = withE2ee
-    if (withE2ee) frameCrypto.start()
     inRoom.value = true
     mediaReady = media.start()
-    // Becomes the room key if we are the first one in; otherwise `joined` brings the existing one.
-    connect(withE2ee ? toBase64(generateKeyMaterial()) : undefined)
+    room = createRoom(TOPIC + roomId.value, {
+      onPeer,
+      onMessage: (roomPeer, message) => peers.get(roomPeer.id)?.handleMessage(message),
+      onPeerLeft,
+      onFull: () => {},
+      onOffline: () => {
+        leave()
+        emit({ type: 'error', message: "Can't reach the LIF network." })
+      },
+    })
+    participantId.value = room.id
+    joined.value = true
     speakerTimer = setInterval(pollAudioLevels, SPEAKER_POLL_MS)
   }
 
   function leave() {
     if (!inRoom.value) return
     session++
-    const ws = socket
-    socket = null
-    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'leave' }))
-    ws?.close()
+    room?.close()
+    room = null
 
     inRoom.value = false
     joined.value = false
     participantId.value = ''
-    publishPc?.close()
-    subscribePc?.close()
-    publishPc = subscribePc = null
-    videoTransceiver = null
-    audioTransceiver = null
-    pendingCandidates = { publish: [], subscribe: [] }
-    subscribeQueue = Promise.resolve()
-
-    infos.clear()
-    remoteTracks.clear()
+    const old = [...peers.values()]
+    peers.clear()
+    old.forEach(peer => peer.close())
     publishParticipants()
     audioLevels.value = {}
     activeSpeakerId.value = null
 
     media.stop()
-    frameCrypto.stop()
     if (speakerTimer) clearInterval(speakerTimer)
     speakerTimer = null
 
@@ -594,14 +245,13 @@ function createGroupCall() {
 
   return {
     // state
-    serverUrl: readonly(serverUrl), serverStatus: readonly(serverStatus),
     roomId: readonly(roomId), e2ee: readonly(e2ee), inRoom: readonly(inRoom), joined: readonly(joined),
     participantId: readonly(participantId), selfLabel, phase, messages,
     participants, audioLevels, activeSpeakerId: readonly(activeSpeakerId),
     micOn, micLevel, cameraOn, remoteAudioMuted, remoteVideoHidden, sharing, effects, effectsStatus, mirrorLocal, cameraCount,
     localStream, canShareScreen, canShareFile,
     // actions
-    setServerUrl, checkServer, join, leave, toggleMic, toggleCamera, switchCamera, toggleRemoteAudio, toggleRemoteVideo,
+    join, leave, toggleMic, toggleCamera, switchCamera, toggleRemoteAudio, toggleRemoteVideo,
     shareScreen, shareFile, stopSharing, setEffects, sendMessage, onEvent,
   }
 }

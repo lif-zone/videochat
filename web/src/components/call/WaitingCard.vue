@@ -57,7 +57,7 @@ async function copyRoomId() {
 
     <p class="mt-3 text-sm text-white/60">
       {{ props.group
-        ? 'Open the app on other devices, choose Group call (SFU) and join the same room.'
+        ? 'Open the app on other devices, choose Group call and join the same room.'
         : 'Open the app on another device and join the same room.' }}
     </p>
     <p v-if="props.e2ee" class="mt-2 flex items-center gap-1.5 text-xs text-emerald-300">

@@ -1,0 +1,11 @@
+{
+  "name": "videochat",
+  "version": "1.0.0",
+  "license": "MIT",
+  "lif": {
+    "webapp": "./web/dist/index.html",
+    "web_exports": {
+      "./*": "./web/dist/*"
+    }
+  }
+}

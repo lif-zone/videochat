@@ -3,7 +3,6 @@ import type { EffectsSelection } from '@/effects/catalog'
 export type Phase = 'idle' | 'waiting' | 'connecting' | 'connected'
 export type Sharing = 'none' | 'screen' | 'file'
 export type EffectsStatus = 'off' | 'loading' | 'on'
-export type ServerStatus = 'connecting' | 'connected' | 'unreachable'
 
 /** What a remote side says it is sending ("media state" message); screen = screen or file sharing */
 export interface MediaState { audio: boolean; video: boolean; screen: boolean }

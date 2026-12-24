@@ -16,6 +16,7 @@
     "@vueuse/core": "^15.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "lif-kernel": "github:lif-zone/lif-kernel#main",
     "motion-v": "^2.5.1",
     "reka-ui": "^2.10.5",
     "tailwind-merge": "^3.7.0",

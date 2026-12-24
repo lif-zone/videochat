@@ -27,10 +27,10 @@ function micLevelFromPeak(peak: number) {
 export interface LocalMediaHooks {
   /** False once the call ended, e.g. while the camera was still starting. */
   inCall: () => boolean
-  /** The sender currently carrying our video, if any; source switches go through replaceTrack(). */
-  videoSender: () => RTCRtpSender | null | undefined
-  /** The sender carrying our microphone; a replacement mic goes through replaceTrack(). */
-  audioSender: () => RTCRtpSender | null | undefined
+  /** The senders currently carrying our video, one per peer; source switches go through replaceTrack(). */
+  videoSenders: () => RTCRtpSender[]
+  /** The senders carrying our microphone; a replacement mic goes through replaceTrack(). */
+  audioSenders: () => RTCRtpSender[]
   /** Tell the other side(s) about mediaState(). */
   sendMediaState: () => void
   emit: (event: CallEvent) => void
@@ -39,7 +39,7 @@ export interface LocalMediaHooks {
 /**
  * Microphone, camera, screen and video-file sources, backgrounds and effects, and the local
  * preview. Engines only add micTrack() and outgoingVideoTrack() to their connection and point
- * audioSender() and videoSender() at them; everything else (switching sources, muting) happens here.
+ * audioSenders() and videoSenders() at them; everything else (switching sources, muting) happens here.
  */
 export function createLocalMedia(hooks: LocalMediaHooks) {
   const micOn = ref(true)
@@ -98,8 +98,9 @@ export function createLocalMedia(hooks: LocalMediaHooks) {
     sendStream.getVideoTracks().forEach(t => sendStream.removeTrack(t))
     if (track) sendStream.addTrack(track)
 
-    const sender = hooks.videoSender()
-    if (sender && sender.track !== track) await sender.replaceTrack(track)
+    for (const sender of hooks.videoSenders()) {
+      if (sender.track !== track) await sender.replaceTrack(track)
+    }
   }
 
   function start() {
@@ -208,7 +209,7 @@ export function createLocalMedia(hooks: LocalMediaHooks) {
       next.enabled = micOn.value
       sendStream.addTrack(next)
       watchMic(next)
-      await hooks.audioSender()?.replaceTrack(next)
+      for (const sender of hooks.audioSenders()) await sender.replaceTrack(next)
       hooks.emit({ type: 'info', message: `Switched to ${next.label || 'another microphone'}.` })
     })
   }
@@ -536,7 +537,6 @@ export function createLocalMedia(hooks: LocalMediaHooks) {
 export type LocalMedia = ReturnType<typeof createLocalMedia>
 
 // Android/iOS also put VP8 first when E2EE is on, so all platforms negotiate the same codec.
-// The SFU only forwards VP8.
 export function preferVp8(transceivers: RTCRtpTransceiver[]) {
   const capabilities = RTCRtpReceiver.getCapabilities('video')
   if (!capabilities) return

@@ -1,28 +1,23 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { useIntervalFn } from '@vueuse/core'
+import { computed, ref } from 'vue'
 import { motion } from 'motion-v'
 import { ArrowRight, Lock, LockOpen, MessagesSquare, MonitorUp, Shuffle, User, Users, Video } from '@lucide/vue'
 import { callMode, type CallMode } from '@/call/callMode'
-import { DEFAULT_SERVER_URL, DEFAULT_SFU_URL } from '@/call/serverUrl'
 import { randomRoomId, useCall } from '@/call/useCall'
 import { useGroupCall } from '@/call/useGroupCall'
 import { Button } from '@/components/ui/button'
+import { Kbd } from '@/components/ui/kbd'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { useCoarsePointer } from '@/composables/useInputMode'
 import { cn } from '@/lib/utils'
 import HeroBadge from './HeroBadge.vue'
 import LobbyBackdrop from './LobbyBackdrop.vue'
-import ServerSetting from './ServerSetting.vue'
-
-const SERVER_PROBE_INTERVAL_MS = 5000
 
 const call = useCall()
 const group = useGroupCall()
 const coarse = useCoarsePointer()
 const shuffleTurns = ref(0)
-const serverSetting = ref<InstanceType<typeof ServerSetting>>()
 
 const features = [
   { icon: Video, text: 'HD video' },
@@ -45,39 +40,13 @@ function shuffle() {
 
 const modes: { id: CallMode; label: string; icon: typeof User }[] = [
   { id: 'p2p', label: '1:1 call', icon: User },
-  { id: 'group', label: 'Group call (SFU)', icon: Users },
+  { id: 'group', label: 'Group call', icon: Users },
 ]
 const selectedMode = computed({ get: () => callMode.value, set: mode => { callMode.value = mode } })
 const isGroup = computed(() => selectedMode.value === 'group')
 
-const server = computed(() => isGroup.value
-  ? {
-      label: 'Group call server',
-      url: group.serverUrl.value,
-      status: group.serverStatus.value,
-      defaultUrl: DEFAULT_SFU_URL,
-      placeholder: 'http://192.168.1.10:4001',
-      setUrl: group.setServerUrl,
-    }
-  : {
-      label: 'Signaling server',
-      url: call.serverUrl.value,
-      status: call.serverStatus.value,
-      defaultUrl: DEFAULT_SERVER_URL,
-      placeholder: 'http://192.168.1.10:4000',
-      setUrl: call.setServerUrl,
-    })
-
-// Neither server has a connection before a call, so the status dot comes from polling GET /.
-function checkServer() {
-  if (isGroup.value) group.checkServer()
-  else call.checkServer()
-}
-watch(isGroup, checkServer, { immediate: true })
-useIntervalFn(checkServer, SERVER_PROBE_INTERVAL_MS)
-
 function join() {
-  if (!call.roomId.value || serverSetting.value?.commit() === false) return
+  if (!call.roomId.value) return
   if (isGroup.value) group.join(call.roomId.value, call.e2ee.value)
   else call.join()
 }
@@ -220,17 +189,9 @@ const rise = (delay: number) => ({
           </button>
         </div>
 
-        <ServerSetting
-          ref="serverSetting"
-          :key="selectedMode"
-          :join-hint="!coarse"
-          :label="server.label"
-          :url="server.url"
-          :status="server.status"
-          :default-url="server.defaultUrl"
-          :placeholder="server.placeholder"
-          :set-url="server.setUrl"
-        />
+        <p v-if="!coarse" class="mt-5 flex items-center justify-end gap-1 text-xs text-muted-foreground">
+          Press <Kbd>Enter</Kbd> to join
+        </p>
       </motion.form>
     </div>
   </div>

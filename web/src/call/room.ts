@@ -26,6 +26,8 @@ export interface RoomHooks {
 
 interface Link extends RoomPeer {
   sock: any
+  /** The messages of earlyOf for its sock; null once onPeer() was called for the link. */
+  early: any[] | null
 }
 
 export function createRoom(topic: string, hooks: RoomHooks, maxPeers = Infinity) {
@@ -33,6 +35,8 @@ export function createRoom(topic: string, hooks: RoomHooks, maxPeers = Infinity)
   const links = new Map<string, Link>()
   /** Pages we told that the room is full. */
   const turnedAway = new Set<string>()
+  /** Per sock: the messages that came before onPeer() was called for its link. */
+  const earlyOf = new WeakMap<object, any[]>()
   let closed = false
   let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -80,11 +84,15 @@ export function createRoom(topic: string, hooks: RoomHooks, maxPeers = Infinity)
       else if (!closed && answer?.error === 'full') hooks.onFull()
       return !closed && full
     }
-    linkAdd(sock, rg.id)
+    linkReady(linkAdd(sock, rg.id))
     return true
   }
 
   function sockInit(sock: any) {
+    // Messages can come before the link of the sock is there: the other page sends as soon as it
+    // has answered our hello, and that can get here together with the answer.
+    const early: any[] = []
+    earlyOf.set(sock, early)
     sock.method('hello', (hello: { id?: string; full?: boolean }) => {
       const peerId = String(hello?.id ?? '')
       if (closed || !peerId || peerId === id || links.has(peerId)) return { error: 'closed' }
@@ -94,24 +102,37 @@ export function createRoom(topic: string, hooks: RoomHooks, maxPeers = Infinity)
         return { error: 'full' }
       }
       if (links.size >= maxPeers) return { error: 'full' }
-      linkAdd(sock, peerId)
+      const link = linkAdd(sock, peerId)
+      // After the answer to hello is on its way: the other page has no link before it gets the
+      // answer, so a message that onPeer() sends now would reach it before its link is there.
+      setTimeout(() => linkReady(link), 0)
       return { id }
     })
     sock.method('message', (message: any) => {
       const link = [...links.values()].find(l => l.sock === sock)
-      if (link) hooks.onMessage(link, message)
+      if (!link || link.early) early.push(message)
+      else hooks.onMessage(link, message)
     })
   }
 
   function linkAdd(sock: any, peerId: string) {
-    const link: Link = { id: peerId, sock, send: message => sock.notify('message', message) }
+    const link: Link = { id: peerId, sock, early: earlyOf.get(sock) ?? [], send: message => sock.notify('message', message) }
     links.set(peerId, link)
     sock.on('close', () => {
       if (links.get(peerId) !== link) return
       links.delete(peerId)
       if (!closed) hooks.onPeerLeft(link)
     })
+    return link
+  }
+
+  /** Tells the engine about the link, then gives it the messages that came before that. */
+  function linkReady(link: Link) {
+    if (closed || links.get(link.id) !== link || !link.early) return
+    const early = link.early
+    link.early = null
     hooks.onPeer(link)
+    early.forEach(message => hooks.onMessage(link, message))
   }
 
   function close() {

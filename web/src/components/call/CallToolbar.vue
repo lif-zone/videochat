@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import {
   Ellipsis, FileVideo, Maximize, MessageSquare, Mic, MicOff, Minimize, MonitorOff, MonitorUp,
-  PhoneOff, PictureInPicture2, Sparkles, SwitchCamera, Video, VideoOff, Volume2, VolumeOff, Eye, EyeOff,
+  PhoneOff, PictureInPicture2, SkipForward, Sparkles, SwitchCamera, Video, VideoOff, Volume2, VolumeOff, Eye, EyeOff,
 } from '@lucide/vue'
 import type { CallControls } from '@/call/types'
 import {
@@ -15,6 +15,8 @@ const props = defineProps<{
   call: CallControls
   /** Group call: remote options apply to everyone, and tiles fit on their own. */
   group?: boolean
+  /** The room "shuffle": a button for the next person. */
+  shuffle?: boolean
   compact: boolean
   chatOpen: boolean
   unread: number
@@ -32,6 +34,7 @@ const emit = defineEmits<{
   togglePip: []
   switchCamera: []
   hangUp: []
+  next: []
 }>()
 
 const call = props.call
@@ -145,6 +148,7 @@ function onShare() {
       </template>
     </ToolbarButton>
 
+    <ToolbarButton v-if="props.shuffle" :icon="SkipForward" label="Next person" shortcut="N" :disabled="!connected" @click="emit('next')" />
     <ToolbarButton :icon="PhoneOff" label="Leave call" tone="danger" wide @click="emit('hangUp')" />
   </div>
 </template>

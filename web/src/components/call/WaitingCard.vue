@@ -10,12 +10,14 @@ const props = defineProps<{
   phase: Phase
   e2ee: boolean
   group?: boolean
+  /** The room "shuffle": waiting for a free person, not for a guest. */
+  shuffle?: boolean
 }>()
 
 const emit = defineEmits<{ copied: [] }>()
 
 const { copy, copied } = useClipboard({ copiedDuring: 1800, legacy: true })
-const title = computed(() => props.phase === 'connecting' ? 'Connecting' : 'Waiting for someone to join')
+const title = computed(() => props.phase === 'connecting' ? 'Connecting' : props.shuffle ? 'Looking for someone to talk to' : 'Waiting for someone to join')
 
 async function copyRoomId() {
   await copy(roomLink(props.roomId))
@@ -57,7 +59,9 @@ async function copyRoomId() {
     </div>
 
     <p class="mt-3 text-sm text-white/60">
-      {{ props.group
+      {{ props.shuffle
+        ? 'You talk to one random person at a time. Press Next for another one.'
+        : props.group
         ? 'Send the link to the people you want to talk to.'
         : 'Open the app on another device and join the same room.' }}
     </p>

@@ -4,7 +4,8 @@ import { motion } from 'motion-v'
 import { ArrowRight, Lock, LockOpen, MessagesSquare, MonitorUp, Shuffle, User, Users, Video } from '@lucide/vue'
 import { callMode, type CallMode } from '@/call/callMode'
 import { roomName } from '@/call/roomName'
-import { randomRoomId, useCall } from '@/call/useCall'
+import { SHUFFLE_ROOM } from '@/call/shuffle'
+import { useCall } from '@/call/useCall'
 import { useGroupCall } from '@/call/useGroupCall'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
@@ -18,10 +19,9 @@ import LobbyBackdrop from './LobbyBackdrop.vue'
 const call = useCall()
 const group = useGroupCall()
 const coarse = useCoarsePointer()
-const shuffleTurns = ref(0)
 const room = ref('')
 /**
- * Skipped for now: the 1:1 or group choice, the encryption switch and the random room. A room is
+ * Skipped for now: the 1:1 or group choice and the encryption switch. A room is
  * a group room with no encryption; they come back with private rooms.
  */
 const OPTIONS = false
@@ -40,9 +40,9 @@ function onRoomInput(event: Event) {
   room.value = name
 }
 
+/** The room where you talk to one random person at a time. */
 function shuffle() {
-  shuffleTurns.value++
-  room.value = randomRoomId()
+  group.join(SHUFFLE_ROOM, false)
 }
 
 const modes: { id: CallMode; label: string; icon: typeof User }[] = [
@@ -125,18 +125,15 @@ const rise = (delay: number) => ({
             @input="onRoomInput"
           >
           <Button
-            v-if="OPTIONS"
             type="button"
             variant="ghost"
             size="icon-lg"
             class="absolute top-1/2 right-2 size-12 -translate-y-1/2 rounded-xl"
-            aria-label="Random room"
+            aria-label="Shuffle: talk to a random person"
+            title="Shuffle: talk to a random person"
             @click="shuffle"
           >
-            <Shuffle
-              class="size-5 transition-transform duration-700 ease-bounce"
-              :style="{ transform: `rotate(${shuffleTurns * 180}deg)` }"
-            />
+            <Shuffle class="size-5" />
           </Button>
         </div>
 

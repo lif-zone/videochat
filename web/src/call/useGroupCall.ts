@@ -2,10 +2,12 @@ import { computed, readonly, ref, shallowRef } from 'vue'
 import { createLocalMedia } from './media'
 import { createPeer, type Peer } from './peer'
 import { createRoom, type Room, type RoomPeer } from './room'
+import { createShuffle, SHUFFLE_ROOM, type Shuffle } from './shuffle'
 import { type CallEvent, type ChatMessage, type MediaState, type Phase } from './types'
 
 // Group call with no server, as a mesh: the pages meet in a lifnet room (room.ts) and every page
 // calls every other one (peer.ts), so each sends its media once per participant.
+// In the room "shuffle" a page calls only its partner of the moment (shuffle.ts).
 
 const TOPIC = 'videochat/group/'
 const CLIENT_NAME = 'Web'
@@ -51,6 +53,8 @@ function createGroupCall() {
   /** How the others see this device; empty outside a call. */
   const selfLabel = computed(() => (participantId.value ? participantLabel(participantId.value, CLIENT_NAME) : ''))
 
+  const shuffling = computed(() => inRoom.value && roomId.value === SHUFFLE_ROOM)
+
   const phase = computed<Phase>(() => {
     if (!inRoom.value) return 'idle'
     if (!joined.value) return 'connecting'
@@ -69,6 +73,8 @@ function createGroupCall() {
   // ---- Internals ------------------------------------------------------------------------------
 
   let room: Room | null = null
+  /** Only in the room "shuffle". */
+  let shuffle: Shuffle | null = null
   /** Bumped by leave(); async work started for an earlier call checks it before touching state. */
   let session = 0
   /** Everyone else, in join order, by room id. */
@@ -93,7 +99,8 @@ function createGroupCall() {
     if (joined.value) peers.forEach(peer => peer.sendMediaState())
   }
 
-  function onPeer(roomPeer: RoomPeer) {
+  /** Starts the call with a page of the room. */
+  function connectPeer(roomPeer: RoomPeer) {
     const { id } = roomPeer
     const name = participantLabel(id, CLIENT_NAME)
     const isCurrent = () => peers.get(id) === peer
@@ -115,13 +122,34 @@ function createGroupCall() {
     emit({ type: 'peer-joined', name })
   }
 
-  function onPeerLeft({ id }: RoomPeer) {
+  function disconnectPeer({ id }: RoomPeer) {
     const peer = peers.get(id)
     if (!peer) return
     peers.delete(id)
     peer.close()
     publishParticipants()
     emit({ type: 'peer-left', name: participantLabel(id, CLIENT_NAME) })
+    // Shuffle: the chat was with that person only.
+    if (shuffle) messages.value = []
+  }
+
+  function onPeer(roomPeer: RoomPeer) {
+    if (shuffle) shuffle.onPeer(roomPeer)
+    else connectPeer(roomPeer)
+  }
+
+  function onPeerLeft(roomPeer: RoomPeer) {
+    if (shuffle) shuffle.onPeerLeft(roomPeer)
+    else disconnectPeer(roomPeer)
+  }
+
+  function onMessage(roomPeer: RoomPeer, message: any) {
+    if (!shuffle?.onMessage(roomPeer, message)) peers.get(roomPeer.id)?.handleMessage(message)
+  }
+
+  /** Shuffle: leaves the person we talk to and waits for another one. */
+  function next() {
+    shuffle?.next()
   }
 
   /** Rebuilds the participant list; a participant's stream object only changes with its tracks. */
@@ -200,7 +228,7 @@ function createGroupCall() {
     mediaReady = media.start()
     room = createRoom(TOPIC + roomId.value, {
       onPeer,
-      onMessage: (roomPeer, message) => peers.get(roomPeer.id)?.handleMessage(message),
+      onMessage,
       onPeerLeft,
       onFull: () => {},
       onOffline: () => {
@@ -209,6 +237,7 @@ function createGroupCall() {
       },
     })
     participantId.value = room.id
+    if (roomId.value === SHUFFLE_ROOM) shuffle = createShuffle({ id: room.id, connect: connectPeer, disconnect: disconnectPeer })
     joined.value = true
     speakerTimer = setInterval(pollAudioLevels, SPEAKER_POLL_MS)
   }
@@ -216,6 +245,8 @@ function createGroupCall() {
   function leave() {
     if (!inRoom.value) return
     session++
+    shuffle?.close()
+    shuffle = null
     room?.close()
     room = null
 
@@ -246,12 +277,12 @@ function createGroupCall() {
   return {
     // state
     roomId: readonly(roomId), e2ee: readonly(e2ee), inRoom: readonly(inRoom), joined: readonly(joined),
-    participantId: readonly(participantId), selfLabel, phase, messages,
+    participantId: readonly(participantId), selfLabel, phase, shuffling, messages,
     participants, audioLevels, activeSpeakerId: readonly(activeSpeakerId),
     micOn, micLevel, cameraOn, remoteAudioMuted, remoteVideoHidden, sharing, effects, effectsStatus, mirrorLocal, cameraCount,
     localStream, canShareScreen, canShareFile,
     // actions
-    join, leave, toggleMic, toggleCamera, switchCamera, toggleRemoteAudio, toggleRemoteVideo,
+    join, leave, next, toggleMic, toggleCamera, switchCamera, toggleRemoteAudio, toggleRemoteVideo,
     shareScreen, shareFile, stopSharing, setEffects, sendMessage, onEvent,
   }
 }

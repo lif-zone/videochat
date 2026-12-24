@@ -175,6 +175,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
     c: () => { chatOpen.value = !chatOpen.value },
     b: openEffects,
     p: () => hasRemote.value && pip.supported && pip.toggle(),
+    n: () => call.next(),
   }
   const action = actions[key]
   if (!action) return
@@ -277,6 +278,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
               v-if="!hasRemote"
               class="pointer-events-auto"
               group
+              :shuffle="call.shuffling.value"
               :room-id="call.roomId.value"
               :phase="call.phase.value"
               :e2ee="call.e2ee.value"
@@ -287,6 +289,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
           <CallToolbar
             class="pointer-events-auto"
             group
+            :shuffle="call.shuffling.value"
             :call="call"
             :compact="compact"
             :chat-open="chatOpen"
@@ -301,6 +304,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
             @toggle-pip="pip.toggle"
             @switch-camera="switchCamera"
             @hang-up="hangUp"
+            @next="call.next"
           />
         </div>
       </div>

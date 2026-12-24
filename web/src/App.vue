@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, watch, watchEffect } from 'vue'
 import { usePreferredDark } from '@vueuse/core'
 import { AnimatePresence, motion } from 'motion-v'
 import { toast } from 'vue-sonner'
+import { loginFinish } from '@/call/private'
 import { roomFromUrl, roomPath } from '@/call/roomName'
 import type { CallEvent } from '@/call/types'
 import { useCall } from '@/call/useCall'
@@ -54,6 +55,8 @@ function joinFromUrl() {
   // /John/ is the room "john": show its own address.
   if (location.pathname !== roomPath(room)) history.replaceState(null, '', roomPath(room))
 }
+// Back from the wallet, after "Log in" in a private room.
+loginFinish(roomFromUrl())
 joinFromUrl()
 // Back and forward buttons.
 window.addEventListener('popstate', joinFromUrl)

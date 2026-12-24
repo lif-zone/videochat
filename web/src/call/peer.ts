@@ -34,6 +34,15 @@ export interface PeerHooks {
   /** The connection was up and dropped; a new one is being made. */
   onLost: () => void
   onChat: (text: string) => void
+  /** A private room (private.ts): our certificate, and the fingerprint of the one the other side must have. */
+  certificate?: RTCCertificate
+  remoteFingerprint?: string
+}
+
+/** Whether every certificate fingerprint of a session description is this one. */
+function sdpHasFingerprint(sdp: string, fingerprint: string) {
+  const found = [...sdp.matchAll(/^a=fingerprint:(.*)$/gim)].map(match => match[1]!.trim().toUpperCase())
+  return found.length > 0 && found.every(line => line === `SHA-256 ${fingerprint}`)
 }
 
 export function createPeer(hooks: PeerHooks) {
@@ -117,6 +126,7 @@ export function createPeer(hooks: PeerHooks) {
   async function onOffer(sdp: string, restart: boolean) {
     // Candidates of this offer can be here already, while our camera is still starting.
     const candidates = pendingCandidates
+    if (!trusted(sdp)) return
     await hooks.mediaReady()
     if (closed) return
     if (restart && pc) {
@@ -140,9 +150,14 @@ export function createPeer(hooks: PeerHooks) {
     }
   }
 
+  /** The browser makes sure the other side holds the certificate its description names. */
+  function trusted(sdp: string) {
+    return !hooks.remoteFingerprint || sdpHasFingerprint(sdp, hooks.remoteFingerprint)
+  }
+
   async function onAnswer(sdp: string) {
     const current = pc
-    if (!current) return
+    if (!current || !trusted(sdp)) return
     try {
       await current.setRemoteDescription({ type: 'answer', sdp })
       if (current !== pc) return
@@ -191,7 +206,7 @@ export function createPeer(hooks: PeerHooks) {
 
   /** @param offering We make the offer; otherwise the remote offer brings the m-lines. */
   function createPeerConnection(offering: boolean) {
-    const current = new RTCPeerConnection({ iceServers: ICE_SERVERS })
+    const current = new RTCPeerConnection({ iceServers: ICE_SERVERS, certificates: hooks.certificate && [hooks.certificate] })
     state.negotiating = true
     hooks.onChange()
 

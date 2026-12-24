@@ -4,7 +4,7 @@ import { useElementSize, useEventListener } from '@vueuse/core'
 import { AnimatePresence, motion } from 'motion-v'
 import { PictureInPicture2 } from '@lucide/vue'
 import { DEFAULT_REMOTE_MEDIA, type PipControls } from '@/call/types'
-import { useGroupCall } from '@/call/useGroupCall'
+import { CLIENT_NAME, participantLabel, useGroupCall } from '@/call/useGroupCall'
 import { Button } from '@/components/ui/button'
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from '@/components/ui/drawer'
 import StreamAudio from '@/components/video/StreamAudio.vue'
@@ -18,6 +18,7 @@ import GroupTile from './GroupTile.vue'
 import LocalTile from './LocalTile.vue'
 import MoreDrawer from './MoreDrawer.vue'
 import PeopleDialog from './PeopleDialog.vue'
+import PrivateRoomDialog from './PrivateRoomDialog.vue'
 import PipView from './PipView.vue'
 import RecentMessages from './RecentMessages.vue'
 import TopBar from './TopBar.vue'
@@ -89,6 +90,7 @@ const chatOpen = ref(false)
 const moreOpen = ref(false)
 const effectsOpen = ref(false)
 const peopleOpen = ref(false)
+const privateOpen = ref(false)
 const unread = ref(0)
 
 watch(() => call.messages.value.length, (length, previous) => {
@@ -268,6 +270,22 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
             />
           </div>
 
+          <!-- The owner of a private room: the people who wait to be let in. -->
+          <div
+            v-for="id in call.privateRoom.value?.waiting"
+            :key="id"
+            class="glass pointer-events-auto flex items-center gap-3 rounded-full py-1.5 pr-1.5 pl-4 text-sm text-white shadow-xl shadow-black/40"
+          >
+            <span>{{ participantLabel(id, CLIENT_NAME) }} wants to join</span>
+            <button
+              type="button"
+              class="h-8 rounded-full bg-white px-3 font-semibold text-zinc-900 transition-colors hover:bg-white/90"
+              @click="call.admit(id)"
+            >
+              Let in
+            </button>
+          </div>
+
           <Transition
             enter-active-class="transition duration-600 ease-spring"
             leave-active-class="transition duration-300 ease-out"
@@ -282,7 +300,11 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
               :room-id="call.roomId.value"
               :phase="call.phase.value"
               :e2ee="call.e2ee.value"
+              :private="call.privateRoom.value"
+              :can-make-private="call.canMakePrivate.value"
               @copied="emit('copied')"
+              @make-private="privateOpen = true"
+              @login="call.login"
             />
           </Transition>
 
@@ -387,6 +409,7 @@ useEventListener(window, 'keydown', (event: KeyboardEvent) => {
 
     <EffectsPanel v-model:open="effectsOpen" :call="call" :compact="compact" />
     <PeopleDialog v-model:open="peopleOpen" :call="call" />
+    <PrivateRoomDialog v-model:open="privateOpen" :room="call.roomId.value" />
 
     <input ref="fileInput" type="file" accept="video/*" class="hidden" @change="onFilePicked">
     <!-- One element per participant: every <video> is muted, so this is the only playback. -->

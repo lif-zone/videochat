@@ -11,8 +11,6 @@ const mediapipe = JSON.parse(
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  // Relative addresses in the build, so dist/ works from any address: LIF serves it as it is.
-  base: "./",
   plugins: [vue(), tailwindcss()],
   define: {
     __MEDIAPIPE_VERSION__: JSON.stringify(mediapipe.version),

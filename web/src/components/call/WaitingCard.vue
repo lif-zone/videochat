@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { roomLink } from '@/call/roomName'
 import { computed } from 'vue'
 import { useClipboard } from '@vueuse/core'
 import { Check, Copy, Lock } from '@lucide/vue'
@@ -17,7 +18,7 @@ const { copy, copied } = useClipboard({ copiedDuring: 1800, legacy: true })
 const title = computed(() => props.phase === 'connecting' ? 'Connecting' : 'Waiting for someone to join')
 
 async function copyRoomId() {
-  await copy(props.roomId)
+  await copy(roomLink(props.roomId))
   emit('copied')
 }
 </script>
@@ -33,8 +34,8 @@ async function copyRoomId() {
 
     <div class="mt-3 flex items-center justify-between gap-3">
       <div>
-        <p class="text-xs font-medium tracking-wide text-white/50 uppercase">Room ID</p>
-        <p class="font-mono text-3xl font-semibold tracking-[0.18em] tabular-nums">{{ props.roomId }}</p>
+        <p class="text-xs font-medium tracking-wide text-white/50 uppercase">Room</p>
+        <p class="font-mono text-3xl font-semibold break-all">{{ props.roomId }}</p>
       </div>
       <button
         type="button"
@@ -51,13 +52,13 @@ async function copyRoomId() {
           <Check v-if="copied" class="size-4 text-emerald-600" />
           <Copy v-else class="size-4" />
         </Transition>
-        {{ copied ? 'Copied' : 'Copy' }}
+        {{ copied ? 'Copied' : 'Copy link' }}
       </button>
     </div>
 
     <p class="mt-3 text-sm text-white/60">
       {{ props.group
-        ? 'Open the app on other devices, choose Group call and join the same room.'
+        ? 'Send the link to the people you want to talk to.'
         : 'Open the app on another device and join the same room.' }}
     </p>
     <p v-if="props.e2ee" class="mt-2 flex items-center gap-1.5 text-xs text-emerald-300">

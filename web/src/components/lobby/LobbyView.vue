@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { motion } from 'motion-v'
 import { ArrowRight, Lock, LockOpen, MessagesSquare, MonitorUp, Shuffle, User, Users, Video } from '@lucide/vue'
 import { callMode, type CallMode } from '@/call/callMode'
+import { roomName } from '@/call/roomName'
 import { randomRoomId, useCall } from '@/call/useCall'
 import { useGroupCall } from '@/call/useGroupCall'
 import { Button } from '@/components/ui/button'
@@ -18,6 +19,12 @@ const call = useCall()
 const group = useGroupCall()
 const coarse = useCoarsePointer()
 const shuffleTurns = ref(0)
+const room = ref('')
+/**
+ * Skipped for now: the 1:1 or group choice, the encryption switch and the random room. A room is
+ * a group room with no encryption; they come back with private rooms.
+ */
+const OPTIONS = false
 
 const features = [
   { icon: Video, text: 'HD video' },
@@ -28,14 +35,14 @@ const features = [
 
 function onRoomInput(event: Event) {
   const input = event.target as HTMLInputElement
-  const digits = input.value.replace(/\D/g, '').slice(0, 12)
-  if (input.value !== digits) input.value = digits
-  call.roomId.value = digits
+  const name = roomName(input.value)
+  if (input.value !== name) input.value = name
+  room.value = name
 }
 
 function shuffle() {
   shuffleTurns.value++
-  call.roomId.value = randomRoomId()
+  room.value = randomRoomId()
 }
 
 const modes: { id: CallMode; label: string; icon: typeof User }[] = [
@@ -46,9 +53,12 @@ const selectedMode = computed({ get: () => callMode.value, set: mode => { callMo
 const isGroup = computed(() => selectedMode.value === 'group')
 
 function join() {
-  if (!call.roomId.value) return
-  if (isGroup.value) group.join(call.roomId.value, call.e2ee.value)
-  else call.join()
+  if (!room.value) return
+  if (!OPTIONS || isGroup.value) group.join(room.value, OPTIONS && call.e2ee.value)
+  else {
+    call.roomId.value = room.value
+    call.join()
+  }
 }
 
 const rise = (delay: number) => ({
@@ -101,19 +111,21 @@ const rise = (delay: number) => ({
         :transition="{ type: 'spring', stiffness: 140, damping: 20, delay: 0.1 }"
         @submit.prevent="join"
       >
-        <Label for="room" class="text-sm font-medium text-muted-foreground">Room ID</Label>
+        <Label for="room" class="text-sm font-medium text-muted-foreground">Room name</Label>
         <div class="relative mt-2">
           <input
             id="room"
-            :value="call.roomId.value"
-            inputmode="numeric"
+            :value="room"
             autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
             enterkeyhint="go"
-            placeholder="000000"
+            placeholder="room name"
             class="h-16 w-full min-w-0 rounded-2xl border border-input bg-input/30 pr-16 pl-5 font-mono text-2xl font-semibold tracking-[0.25em] tabular-nums outline-none transition-[border-color,box-shadow] duration-200 placeholder:text-muted-foreground/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 short:h-14"
             @input="onRoomInput"
           >
           <Button
+            v-if="OPTIONS"
             type="button"
             variant="ghost"
             size="icon-lg"
@@ -129,6 +141,7 @@ const rise = (delay: number) => ({
         </div>
 
         <label
+          v-if="OPTIONS"
           :class="cn(
             'mt-4 flex cursor-pointer items-center gap-4 rounded-2xl border p-4 transition-colors duration-300',
             call.e2ee.value ? 'border-primary/40 bg-primary/10' : 'bg-muted/40 hover:bg-muted/70',
@@ -166,11 +179,11 @@ const rise = (delay: number) => ({
           class="group mt-5 h-14 w-full rounded-2xl text-base font-semibold shadow-lg shadow-primary/30 transition-[scale,background-color,box-shadow] duration-300 ease-bounce active:scale-[0.98]"
           :disabled="!call.roomId.value"
         >
-          {{ isGroup ? 'Join group call' : 'Join room' }}
+          {{ OPTIONS && isGroup ? 'Join group call' : 'Join room' }}
           <ArrowRight class="size-5 transition-transform duration-300 ease-bounce group-hover:translate-x-1" />
         </Button>
 
-        <div role="radiogroup" aria-label="Call type" class="mt-4 grid grid-cols-2 gap-1 rounded-full bg-muted/50 p-1 text-xs">
+        <div v-if="OPTIONS" role="radiogroup" aria-label="Call type" class="mt-4 grid grid-cols-2 gap-1 rounded-full bg-muted/50 p-1 text-xs">
           <button
             v-for="mode in modes"
             :key="mode.id"

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, watchEffect } from 'vue'
+import { computed, onBeforeUnmount, watch, watchEffect } from 'vue'
 import { usePreferredDark } from '@vueuse/core'
 import { AnimatePresence, motion } from 'motion-v'
 import { toast } from 'vue-sonner'
+import { roomFromUrl, roomPath } from '@/call/roomName'
 import type { CallEvent } from '@/call/types'
 import { useCall } from '@/call/useCall'
 import { useGroupCall } from '@/call/useGroupCall'
@@ -42,9 +43,29 @@ function onCallEvent(event: CallEvent) {
 }
 const stopEvents = call.onEvent(onCallEvent)
 const stopGroupEvents = group.onEvent(onCallEvent)
+
+// The address is the room: /john joins "john" at once, and the root shows the entry box.
+function joinFromUrl() {
+  const room = roomFromUrl()
+  if (group.inRoom.value && group.roomId.value === room) return
+  group.leave()
+  if (!room) return
+  group.join(room, false)
+  // /John/ is the room "john": show its own address.
+  if (location.pathname !== roomPath(room)) history.replaceState(null, '', roomPath(room))
+}
+joinFromUrl()
+// Back and forward buttons.
+window.addEventListener('popstate', joinFromUrl)
+watch(group.inRoom, inRoom => {
+  const path = inRoom ? roomPath(group.roomId.value) : '/'
+  if (location.pathname !== path) history.pushState(null, '', path)
+})
+
 onBeforeUnmount(() => {
   stopEvents()
   stopGroupEvents()
+  window.removeEventListener('popstate', joinFromUrl)
 })
 </script>
 
@@ -67,7 +88,7 @@ onBeforeUnmount(() => {
         :exit="{ opacity: 0 }"
         :transition="{ duration: 0.4 }"
       >
-        <GroupCallView @copied="toast.success('Room ID copied')" />
+        <GroupCallView @copied="toast.success('Link copied')" />
       </motion.div>
       <motion.div
         v-else
@@ -77,7 +98,7 @@ onBeforeUnmount(() => {
         :exit="{ opacity: 0 }"
         :transition="{ duration: 0.4 }"
       >
-        <CallView @copied="toast.success('Room ID copied')" />
+        <CallView @copied="toast.success('Link copied')" />
       </motion.div>
     </AnimatePresence>
     <Toaster position="top-center" :theme="dark ? 'dark' : 'light'" :offset="{ top: 'max(env(safe-area-inset-top), 16px)' }" />

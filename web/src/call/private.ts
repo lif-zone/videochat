@@ -33,9 +33,13 @@ export function canBePrivate(room: string) {
   return room !== SHUFFLE_ROOM && domain_name_valid(room)
 }
 
+/** What the name's own website shows: the name is taken for the room, with no website. */
+const PARKED = { message: 'parked domain' }
+
 /** Where the name of the room is registered. */
 export function registerUrl(room: string) {
-  return `${WALLET_URL}get_domain?domain=${room}`
+  const webapp = encodeURIComponent(JSON.stringify(PARKED))
+  return `${WALLET_URL}get_domain?domain=${room}&webapp=${webapp}`
 }
 
 /** The address that holds the room's name; '' when nobody does; undefined when no answer came. */

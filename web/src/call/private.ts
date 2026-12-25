@@ -15,7 +15,7 @@ import { SHUFFLE_ROOM } from './shuffle'
 //   the pages it let in. A page calls only pages of that list, and the browser makes sure that the
 //   other side of a call holds the certificate. A page that copies the owner's messages gets no call.
 
-const WALLET_URL: string = import.meta.env.VITE_WALLET_URL ?? 'https://wallet.pub.site/'
+const WALLET_URL: string = import.meta.env?.VITE_WALLET_URL ?? 'https://wallet.pub.site/'
 const KV_TOPIC = 'lifcoin/lif_kv'
 const LOGIN_DAYS = 90
 const DAY_MS = 24 * 60 * 60 * 1000

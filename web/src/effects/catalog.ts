@@ -1,12 +1,6 @@
 // The effects folder at the repository root is shared with the Android and iOS apps.
-const manifests = import.meta.glob<unknown>('../../../effects/*.json', { eager: true, import: 'default' })
-const files = import.meta.glob<string>('../../../effects/{backgrounds,thumbnails,stickers}/*.{jpg,png,mp4}', {
-  eager: true,
-  import: 'default',
-  query: '?url',
-})
-
-const ROOT = '../../../effects/'
+import backgroundsManifest from '../../../effects/backgrounds.json'
+import stickersManifest from '../../../effects/stickers.json'
 
 export type BackgroundKind = 'none' | 'blur' | 'image' | 'video'
 
@@ -48,19 +42,22 @@ const BUILT_IN: BackgroundOption[] = [
   { id: 'blur-strong', name: 'Blur', kind: 'blur', blur: 0.02 },
 ]
 
+/** The address of a file of the effects folder, named as in a manifest: "backgrounds/1.jpg". */
 function asset(path: unknown) {
-  return typeof path === 'string' ? files[ROOT + path] : undefined
+  if (typeof path !== 'string') return undefined
+  const [folder, file] = path.split('/')
+  // Vite collects the files by this pattern when it builds.
+  return new URL(`../../../effects/${folder}/${file}`, import.meta.url).href
 }
 
-function list(manifest: string, key: string): Record<string, unknown>[] {
-  const value = (manifests[`${ROOT}${manifest}`] as Record<string, unknown> | undefined)?.[key]
+function list(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value) ? value : []
 }
 
 function readBackgrounds(): BackgroundOption[] {
   const reserved = new Set(BUILT_IN.map(b => b.id))
   const assets: BackgroundOption[] = []
-  for (const entry of list('backgrounds.json', 'backgrounds')) {
+  for (const entry of list(backgroundsManifest.backgrounds)) {
     const url = asset(entry.file)
     const kind = entry.type === 'video' ? 'video' : entry.type === 'image' ? 'image' : null
     if (typeof entry.id !== 'string' || reserved.has(entry.id) || !url || !kind) continue
@@ -79,7 +76,7 @@ function readBackgrounds(): BackgroundOption[] {
 function readStickers(): StickerOption[] {
   const anchors: StickerAnchor[] = ['eyes', 'nose', 'mouth']
   const stickers: StickerOption[] = []
-  for (const entry of list('stickers.json', 'stickers')) {
+  for (const entry of list(stickersManifest.stickers)) {
     const url = asset(entry.file)
     if (typeof entry.id !== 'string' || !url) continue
     stickers.push({

@@ -2,7 +2,10 @@ import { FaceLandmarker, FilesetResolver, ImageSegmenter, type NormalizedLandmar
 import type { BackgroundOption, StickerOption } from './catalog'
 import { PlacementSmoother, placeSticker, type Placement } from './placement'
 
-const WASM_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${__MEDIAPIPE_VERSION__}/wasm`
+// Served by LIF from the source there is no build: the WASM is the one of the package itself.
+const WASM_URL = typeof __MEDIAPIPE_VERSION__ === 'undefined'
+  ? '/.lif/npm/@mediapipe/tasks-vision/wasm'
+  : `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${__MEDIAPIPE_VERSION__}/wasm`
 const SEGMENTER_URL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite'
 const LANDMARKER_URL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task'
 const FPS = 30
